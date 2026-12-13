@@ -1,0 +1,11 @@
+{
+  "appId": "com.rezelos.recollection",
+  "appName": "ReZero Lost in Memories",
+  "webDir": "dist-ios",
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "scrollEnabled": false,
+    "limitsNavigationsToAppBoundDomains": true
+  }
+}

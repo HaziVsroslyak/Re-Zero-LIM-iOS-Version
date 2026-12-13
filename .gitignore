@@ -1,0 +1,10 @@
+node_modules/
+public/
+dist-ios/
+_ci_addon/
+_ci_dl/
+*.bak
+*.ipa
+*.zip
+*.7z
+.DS_Store

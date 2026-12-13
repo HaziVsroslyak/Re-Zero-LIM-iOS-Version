@@ -1,0 +1,29 @@
+{
+  "name": "rezelos-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "compare": "node tools/run.mjs compare",
+    "detect": "node tools/run.mjs detect",
+    "ios:media:convert": "node tools/convert_ios_media.mjs",
+    "ios:prep:ru-en:native": "node tools/prepare_ios_webdir.mjs --langs=ru-en --media=native184",
+    "ios:prep:en-ja:native": "node tools/prepare_ios_webdir.mjs --langs=en-ja --media=native184",
+    "ios:prep:ru-ja:native": "node tools/prepare_ios_webdir.mjs --langs=ru-ja --media=native184",
+    "ios:prep:ru-en:compat": "node tools/prepare_ios_webdir.mjs --langs=ru-en --media=compat",
+    "ios:prep:en-ja:compat": "node tools/prepare_ios_webdir.mjs --langs=en-ja --media=compat",
+    "ios:prep:ru-ja:compat": "node tools/prepare_ios_webdir.mjs --langs=ru-ja --media=compat"
+  },
+  "dependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10",
+    "vite": "^5.4.21"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.48.2"
+  }
+}

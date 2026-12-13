@@ -1,0 +1,156 @@
+name: Build iOS IPA (Capacitor)
+
+on:
+  workflow_dispatch:
+    inputs:
+      langs:
+        description: 'Language pair (ru-en, en-ja, ru-ja, or all)'
+        required: true
+        default: 'ru-en'
+        type: choice
+        options:
+          - ru-en
+          - en-ja
+          - ru-ja
+          - all
+      media:
+        description: 'Media compatibility (native184 = iOS >=18.4, compat = AAC/MP4 for older iOS, or both)'
+        required: true
+        default: 'native184'
+        type: choice
+        options:
+          - native184
+          - compat
+          - both
+      bundle_assets:
+        description: 'Download & bundle Base + ReCollectioN Add-On assets for standalone offline IPA'
+        required: false
+        default: true
+        type: boolean
+      feed_url:
+        description: 'ReCollectioN feed.json URL'
+        required: false
+        default: 'https://github.com/Jokerister/ReCollectioN/releases/latest/download/feed.json'
+        type: string
+
+jobs:
+  resolve-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      langs: ${{ steps.set.outputs.langs }}
+      media: ${{ steps.set.outputs.media }}
+    steps:
+      - id: set
+        run: |
+          if [ "${{ inputs.langs }}" = "all" ]; then
+            echo 'langs=["ru-en","en-ja","ru-ja"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "langs=[\"${{ inputs.langs }}\"]" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "${{ inputs.media }}" = "both" ]; then
+            echo 'media=["native184","compat"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "media=[\"${{ inputs.media }}\"]" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-ios:
+    needs: resolve-matrix
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        langs: ${{ fromJson(needs.resolve-matrix.outputs.langs) }}
+        media: ${{ fromJson(needs.resolve-matrix.outputs.media) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Download & extract Base + ReCollectioN Add-On assets
+        if: inputs.bundle_assets == true
+        run: |
+          brew install p7zip jq
+          mkdir -p _ci_dl _ci_addon public
+          curl -fL "${{ inputs.feed_url }}" -o _ci_dl/feed.json
+
+          # Download Base archive parts (rezelos.7z.001, .002, ...)
+          jq -r '.base.parts[] | "\(.url)\t\(.name)"' _ci_dl/feed.json | while IFS=$'\t' read -r url name; do
+            echo "Downloading $name..."
+            curl -fL "$url" -o "_ci_dl/$name"
+          done
+          FIRST_PART=$(jq -r '.base.parts[0].name' _ci_dl/feed.json)
+          7z x "_ci_dl/$FIRST_PART" -o"_ci_dl/base" -y
+          BASE_PUB=$(find _ci_dl/base -type d -name public | head -n 1)
+          cp -R "$BASE_PUB"/. public/
+
+          # Download & extract ReCollectioN Add-On
+          ADDON_URL=$(jq -r '.addOn.archive.url' _ci_dl/feed.json)
+          if [[ "$ADDON_URL" != http* ]]; then
+            FEED_BASE="${{ inputs.feed_url }}"
+            FEED_BASE="${FEED_BASE%/*}"
+            ADDON_URL="$FEED_BASE/$(basename "$ADDON_URL")"
+          fi
+          curl -fL "$ADDON_URL" -o _ci_dl/addon.zip
+          unzip -q -o _ci_dl/addon.zip -d _ci_addon
+          rm -rf _ci_dl
+
+      - name: Install FFmpeg (compat media builds only)
+        if: matrix.media == 'compat' && inputs.bundle_assets == true
+        run: brew install ffmpeg
+
+      - name: Convert .ogg -> .m4a and .webm -> .mp4 (compat mode)
+        if: matrix.media == 'compat' && inputs.bundle_assets == true
+        run: node tools/convert_ios_media.mjs public --jobs=4 --remove-originals
+
+      - name: Prepare Capacitor iOS webDir (${{ matrix.langs }} / ${{ matrix.media }})
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.bundle_assets }}" = "true" ]; then
+            EXTRA="--with-assets --addon=_ci_addon"
+          fi
+          node tools/prepare_ios_webdir.mjs --langs=${{ matrix.langs }} --media=${{ matrix.media }} $EXTRA
+
+      - name: Sync Capacitor iOS
+        run: npx cap sync ios
+
+      - name: Build unsigned .xcarchive (SPM / Xcode)
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned .ipa for AltStore / SideStore / TrollStore
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          IPA_NAME="ReZero-LIM-${{ matrix.langs }}-${{ matrix.media }}.ipa"
+          zip -qry "$GITHUB_WORKSPACE/$IPA_NAME" Payload
+          ls -lh "$GITHUB_WORKSPACE/$IPA_NAME"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReZero-LIM-${{ matrix.langs }}-${{ matrix.media }}
+          path: ReZero-LIM-${{ matrix.langs }}-${{ matrix.media }}.ipa
+          retention-days: 14
