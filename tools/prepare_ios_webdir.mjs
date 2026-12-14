@@ -79,8 +79,10 @@ console.log(`  Copy public: ${withAssets}`);
 fs.rmSync(OUT, { recursive: true, force: true });
 copyDir(srcDist, OUT);
 
-// Copy iOS runtime shim & PWA files from public/
-for (const f of ['ios-compat.js', 'manifest.json', 'sw.js']) {
+// Copy iOS runtime shim from tools/ (tracked in Git so CI always includes it!) & optional PWA files
+const shimSrc = path.join(ROOT, 'tools', 'ios-compat.js');
+if (fs.existsSync(shimSrc)) fs.copyFileSync(shimSrc, path.join(OUT, 'ios-compat.js'));
+for (const f of ['manifest.json', 'sw.js', 'apple-touch-icon.png']) {
   const s = path.join(ROOT, 'public', f);
   if (fs.existsSync(s)) fs.copyFileSync(s, path.join(OUT, f));
 }
@@ -154,12 +156,26 @@ if (fs.existsSync(assetsDir)) {
       'typeof a.button>"u"&&(a.button=e.touches.length?1:0)',
       'a.button=(function(){if(e.type==="touchstart"){var tg=!globalThis.__rezelosMT&&e.touches.length>=2;if(e.touches.length>=2)globalThis.__rezelosMT=!0;return tg&&n===0?1:0}if(e.type==="touchend"||e.type==="touchcancel"){var b=globalThis.__rezelosMT?1:0;if(e.touches.length===0)globalThis.__rezelosMT=!1;return b}return 0})()'
     );
-    // 3) Font scale & auto-shrink inside text boxes
+    // 3) Increase button tap wobble tolerance (12 stage px is only ~4 CSS px on iPhone, causing "Далее" taps to cancel)
+    js = js.replace(
+      'Math.hypot(h.data.global.x-a.x,h.data.global.y-a.y)>12&&(a=null,l())',
+      'Math.hypot(h.data.global.x-a.x,h.data.global.y-a.y)>45&&(a=null,l())'
+    );
+    // 4) Font scale & auto-shrink inside text boxes
     js = js.replace(
       'layout(t){const e=this.c.m_enableAutoSizing;let i=(e?this.c.m_fontSizeMax:this.c.m_fontSize)||this.c.m_fontSizeBase||36;const n=e?this.c.m_fontSizeMin:i,',
       'layout(t){if(globalThis.__rezelosTexts)globalThis.__rezelosTexts.add(this);const e=this.c.m_enableAutoSizing,sc=globalThis.__rezelosFontScale||1;let i=((e?this.c.m_fontSizeMax:this.c.m_fontSize)||this.c.m_fontSizeBase||36)*sc;const n=Math.min(e?this.c.m_fontSizeMin*sc:i,this.h>0&&this.w>0?Math.max(14,i*0.65):i),'
     );
-    // 4) Compat media mode: rewrite .ogg -> .m4a and .webm -> .mp4
+    // 5) Fix playMovie/stopMovie on iOS WebKit: render <video> directly in DOM overlay (WebGL texImage2D fails on WebM/VP9)
+    //    and ALWAYS call this.stopMovie() on error/catch so the black overlay never gets stuck over the game.
+    const oldPlayMovie = 'playMovie(t,e,i){this.stopMovie();const n=document.createElement("video");n.src=`/movie/${t}.webm`,n.playsInline=!0;const s=new jt().beginFill(0).drawRect(-180,0,1440,Ft).endFill(),a=this.clipFrame(ut.from(n),e);return this.movieSprite=a[0],this.movieLayer.addChild(s,...a),n.onended=()=>{this.stopMovie(),i==null||i()},n.play().catch(()=>i==null?void 0:i()),this.movie=n,n}';
+    const newPlayMovie = 'playMovie(t,e,i){this.stopMovie();const n=document.createElement("video"),ext=globalThis.__REZELOS_MEDIA_MODE==="compat"?".mp4":".webm";n.src=`/movie/${t}${ext}`,n.playsInline=!0,n.setAttribute("playsinline",""),n.setAttribute("webkit-playsinline",""),n.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none;z-index:5;";const wrap=document.getElementById("stage")||document.body;wrap.appendChild(n);let done=!1;const fin=()=>{if(done)return;done=!0,this.stopMovie(),i==null||i()};return n.onended=fin,n.onerror=fin,n.play().catch(fin),this.movie=n,n}';
+    js = js.replace(oldPlayMovie, newPlayMovie);
+    js = js.replace(
+      'stopMovie(){this.movie&&(Ce(this.movie),this.movie=null),this.movieLayer.removeChildren()}',
+      'stopMovie(){this.movie&&(this.movie.remove&&this.movie.remove(),Ce(this.movie),this.movie=null),this.movieLayer.removeChildren()}'
+    );
+    // 6) Compat media mode: rewrite remaining .ogg -> .m4a and .webm -> .mp4
     if (mediaArg === 'compat') {
       js = js.replace(/\.ogg`/g, '.m4a`').replace(/\.ogg"/g, '.m4a"').replace(/\.ogg'/g, ".m4a'");
       js = js.replace(/\.webm`/g, '.mp4`').replace(/\.webm"/g, '.mp4"').replace(/\.webm'/g, ".mp4'");

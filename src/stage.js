@@ -731,12 +731,27 @@ export class Stage {
     const video = document.createElement('video');
     video.src = resolveVideoUrl(`/movie/${name}.webm`);
     video.playsInline = true;
-    const black = new PIXI.Graphics().beginFill(0).drawRect(0, 0, W, H).endFill();
-    const frame = this.clipFrame(PIXI.Texture.from(video), geometry);
-    this.movieSprite = frame[0];
-    this.movieLayer.addChild(black, ...frame);
-    video.onended = () => { this.stopMovie(); onEnd?.(); };
-    video.play().catch(() => onEnd?.());
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      this.stopMovie();
+      onEnd?.();
+    };
+    if (IS_IOS) {
+      video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none;z-index:5;';
+      (document.getElementById('stage') || document.body).appendChild(video);
+    } else {
+      const black = new PIXI.Graphics().beginFill(0).drawRect(0, 0, W, H).endFill();
+      const frame = this.clipFrame(PIXI.Texture.from(video), geometry);
+      this.movieSprite = frame[0];
+      this.movieLayer.addChild(black, ...frame);
+    }
+    video.onended = finish;
+    video.onerror = finish;
+    video.play().catch(finish);
     this.movie = video;
     return video;
   }
@@ -768,7 +783,7 @@ export class Stage {
   }
 
   stopMovie() {
-    if (this.movie) { releaseMedia(this.movie); this.movie = null; }
+    if (this.movie) { this.movie.remove?.(); releaseMedia(this.movie); this.movie = null; }
     this.movieLayer.removeChildren();
   }
 

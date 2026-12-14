@@ -1,0 +1,36 @@
+{
+  "name": "Re:Zero Lost in Memories (iOS)",
+  "identifier": "com.rezelos.recollection.source",
+  "subtitle": "Offline ReCollectioN iOS Edition (RU / EN / JA)",
+  "description": "Официальный источник SideStore / AltStore для установки и автообновления Re:Zero Lost in Memories — ReCollectioN на iPhone / iPad.",
+  "iconURL": "https://raw.githubusercontent.com/HaziVsroslyak/Re-Zero---Lost-in-Memories---iOS-Version/main/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "website": "https://github.com/HaziVsroslyak/Re-Zero---Lost-in-Memories---iOS-Version",
+  "tintColor": "#ff3688",
+  "apps": [
+    {
+      "name": "Re:Zero Lost in Memories (RU/EN)",
+      "bundleIdentifier": "com.rezelos.recollection",
+      "developerName": "HaziVsroslyak · Kumiko7 · Jokerister",
+      "subtitle": "Визуальная новелла с русской и английской локализацией (iOS 18.4+)",
+      "localizedDescription": "Полностью оффлайн-версия Re:Zero Lost in Memories (ReCollectioN) с Live2D, озвучкой и встроенным обновлением переводов.",
+      "iconURL": "https://raw.githubusercontent.com/HaziVsroslyak/Re-Zero---Lost-in-Memories---iOS-Version/main/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+      "tintColor": "#ff3688",
+      "category": "games",
+      "versions": [
+        {
+          "version": "1.2.0",
+          "date": "2026-12-14",
+          "localizedDescription": "Нативная сборка для iOS 18.4+: полный экран, фикс тапов 1/2 пальцами, кнопка размера шрифта Aa и встроенный апдейтер переводов.",
+          "downloadURL": "https://github.com/HaziVsroslyak/Re-Zero---Lost-in-Memories---iOS-Version/releases/latest/download/ReZero-LIM-ru-en-native184.ipa",
+          "size": 3400000000,
+          "minOSVersion": "18.4"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
