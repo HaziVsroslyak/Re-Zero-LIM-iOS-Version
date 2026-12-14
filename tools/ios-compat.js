@@ -3,6 +3,69 @@
 (() => {
   const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+  // =========================================================================
+  // 0. Hooks called from the patched game bundle (tools/ios_patches.mjs)
+  // =========================================================================
+  // Touch -> PIXI button: 1 finger = 0 (advance / press), 2 fingers = 1 (ReCollectioN: hide UI), reported once
+  let multi = false, multiSent = false;
+  globalThis.__rzBtn = e => {
+    const n = e && e.touches ? e.touches.length : 0;
+    if (e.type === 'touchstart') {
+      if (n >= 2) {
+        if (!multi) { multi = true; multiSent = false; }
+        if (!multiSent) { multiSent = true; return 1; }
+      }
+      return 0;
+    }
+    if (e.type === 'touchend' || e.type === 'touchcancel') {
+      const b = multi ? 1 : 0;
+      if (n === 0) { multi = false; multiSent = false; }
+      return b;
+    }
+    return multi ? 1 : 0;
+  };
+  // Finger wobble allowed on a button press (stage px); the desktop value stays 12
+  globalThis.__rzTapTol = isTouch ? 45 : 12;
+
+  // Anime clips as a DOM <video> over the stage (iOS cannot draw a <video> into a WebGL texture)
+  if (isIOS) {
+    globalThis.__rzPlayMovie = (stage, name, geometry, onEnd) => {
+      stage.stopMovie();
+      const v = document.createElement('video');
+      v.src = `/movie/${name}${globalThis.__REZELOS_VIDEO_EXT || '.webm'}`;
+      v.playsInline = true;
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
+      v.preload = 'auto';
+      v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:5;pointer-events:none;';
+      (document.getElementById('stage') || document.body).appendChild(v);
+      let done = false;
+      let guard = 0;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(guard);
+        if (stage.movie === v) stage.stopMovie(); else v.remove();
+        if (onEnd) onEnd();
+      };
+      v.onended = finish;
+      v.onerror = finish;
+      // nothing decoded in 8 s (missing file, unsupported codec): give the story back instead of a black screen
+      guard = setTimeout(() => {
+        if (!done && stage.movie === v && v.isConnected && v.currentTime < 0.05) finish();
+      }, 8000);
+      v.play().catch(() => {
+        if (done || stage.movie !== v) return;
+        v.muted = true;
+        v.play().catch(finish);
+      });
+      stage.movie = v;
+      if (stage.onMovieChange) stage.onMovieChange.call(stage);
+      return v;
+    };
+  }
 
   // =========================================================================
   // 1. In-App Translation Overlay Cache (IndexedDB + fetch('/i18n/...') hook)
@@ -165,25 +228,14 @@
   }
 
   // =========================================================================
-  // 2. Font Size & Fullscreen Mode Controls (Aa pill)
+  // 2. Font Size Control (Aa pill)
   // =========================================================================
   const FONT_KEY = 'rezelos.fontScale';
-  const FILL_KEY = 'rezelos.fillScreen';
   const clampScale = v => Math.round(Math.min(1.15, Math.max(0.65, v)) * 100) / 100;
   let savedScale = parseFloat(localStorage.getItem(FONT_KEY) || '');
   if (!Number.isFinite(savedScale)) savedScale = 0.88;
   globalThis.__rezelosFontScale = clampScale(savedScale);
   globalThis.__rezelosTexts = new Set();
-
-  let fillScreen = localStorage.getItem(FILL_KEY);
-  fillScreen = fillScreen === null ? isIOS : (fillScreen === '1');
-
-  function applyFillScreen(on) {
-    fillScreen = !!on;
-    try { localStorage.setItem(FILL_KEY, fillScreen ? '1' : '0'); } catch {}
-    document.documentElement.classList.toggle('rezelos-fill', fillScreen);
-  }
-  applyFillScreen(fillScreen);
 
   function applyFontScale(next) {
     globalThis.__rezelosFontScale = clampScale(next);
@@ -291,23 +343,12 @@
         font-size: 11px;
         color: #b9a8ea;
       }
-      html.rezelos-fill body.play #stage-wrap {
-        padding: 0 !important;
-        width: 100vw !important;
-        height: 100dvh !important;
-      }
+      html.rezelos-fill body.play #stage-wrap { padding: 0 !important; width: 100vw !important; height: 100dvh !important; }
       html.rezelos-fill body.play #stage,
       html.rezelos-fill body.play.wide-stage #stage {
-        width: 100vw !important;
-        height: 100dvh !important;
-        max-height: 100dvh !important;
-        aspect-ratio: auto !important;
-        box-shadow: none !important;
+        width: 100vw !important; height: 100dvh !important; max-height: 100dvh !important; aspect-ratio: auto !important;
       }
-      html.rezelos-fill body.play #stage canvas {
-        width: 100% !important;
-        height: 100% !important;
-      }
+      html.rezelos-fill body.play #stage canvas { width: 100% !important; height: 100% !important; }
     `;
     (document.head || document.documentElement).appendChild(style);
 
@@ -340,12 +381,19 @@
     const fillBtn = wrap.querySelector('#rezelos-fill-btn');
     const updBtn = wrap.querySelector('#rezelos-upd-btn');
     const updStatus = wrap.querySelector('#rezelos-upd-status');
+    let fillOn = localStorage.getItem('rezelos.fillScreen') === '1';
+    const applyFill = v => {
+      fillOn = !!v;
+      try { localStorage.setItem('rezelos.fillScreen', fillOn ? '1' : '0'); } catch {}
+      document.documentElement.classList.toggle('rezelos-fill', fillOn);
+    };
+    applyFill(fillOn);
 
     const sync = () => {
       const pct = Math.round(globalThis.__rezelosFontScale * 100);
       range.value = String(pct);
       val.textContent = pct + '%';
-      fillBtn.textContent = fillScreen ? 'Экран: Полный' : 'Экран: 3:4';
+      fillBtn.textContent = fillOn ? 'Экран: Полный' : 'Экран: 3:4';
     };
     sync();
 
@@ -353,7 +401,7 @@
     range.addEventListener('input', () => { applyFontScale(+range.value / 100); sync(); });
     wrap.querySelector('#rezelos-font-dec').addEventListener('click', () => { applyFontScale(globalThis.__rezelosFontScale - 0.04); sync(); });
     wrap.querySelector('#rezelos-font-inc').addEventListener('click', () => { applyFontScale(globalThis.__rezelosFontScale + 0.04); sync(); });
-    fillBtn.addEventListener('click', () => { applyFillScreen(!fillScreen); sync(); });
+    fillBtn.addEventListener('click', () => { applyFill(!fillOn); sync(); });
     updBtn.addEventListener('click', () => checkAndUpdateTranslations(updStatus));
     document.body.appendChild(wrap);
   }
@@ -418,11 +466,17 @@
       -webkit-user-select: none !important;
       user-select: none !important;
     }
-    #ambient-bg, body.play #ambient-bg {
-      display: none !important;
+    /* The game is drawn at 3:4: the frame fills the phone's width and the bands above and below show the
+       scene's blurred background (ReCollectioN's ambient layer) instead of black; a lighter blur for the GPU */
+    #ambient-bg .ab-layer {
+      filter: blur(18px) saturate(1.15) brightness(.45) !important;
     }
     body.play #stage-wrap {
       height: 100dvh !important;
+    }
+    body.play #stage {
+      width: min(100vw, 75dvh) !important;
+      max-height: 100dvh !important;
     }
     #picview .pv-title {
       padding-top: calc(18px + env(safe-area-inset-top)) !important;

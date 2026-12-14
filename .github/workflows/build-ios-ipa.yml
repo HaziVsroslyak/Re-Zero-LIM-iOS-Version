@@ -107,9 +107,13 @@ jobs:
           unzip -q -o _ci_dl/addon.zip -d _ci_addon
           rm -rf _ci_dl
 
-      - name: Install FFmpeg (compat media builds only)
-        if: matrix.media == 'compat' && inputs.bundle_assets == true
+      - name: Install FFmpeg (for H.264 MP4 anime clips & compat audio)
+        if: inputs.bundle_assets == true
         run: brew install ffmpeg
+
+      - name: Convert .webm movies -> H.264 .mp4 (native184 keeps .ogg audio)
+        if: matrix.media == 'native184' && inputs.bundle_assets == true
+        run: node tools/convert_ios_media.mjs public --video-only --jobs=4 --remove-originals
 
       - name: Convert .ogg -> .m4a and .webm -> .mp4 (compat mode)
         if: matrix.media == 'compat' && inputs.bundle_assets == true

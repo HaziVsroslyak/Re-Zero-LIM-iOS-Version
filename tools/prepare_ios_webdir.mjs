@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { patchBundle } from './ios_patches.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCAL_DIR = path.resolve(ROOT, '..', '..', '..');
@@ -105,15 +106,21 @@ if (addOnRoot && fs.existsSync(path.join(addOnRoot, 'Update'))) {
   }
 }
 
+// Anime clips: iOS plays H.264 .mp4 reliably (WebM/VP9 is not guaranteed in WKWebView). If the movies were
+// converted (tools/convert_ios_media.mjs --video-only), ship only the .mp4 and point the player at it.
+const movieDir = path.join(ROOT, 'public', 'movie');
+const hasMp4Movies = fs.existsSync(movieDir) && fs.readdirSync(movieDir).some(f => f.toLowerCase().endsWith('.mp4'));
+const VIDEO_EXT = hasMp4Movies ? '.mp4' : '.webm';
+console.log(`  Movie format: ${VIDEO_EXT}`);
+
 // Optionally copy public/ assets (for standalone offline IPA bundling)
 if (withAssets) {
   copyDir(path.join(ROOT, 'public'), OUT, (fullPath, entry) => {
     if (entry.isDirectory()) return true;
     const ext = path.extname(fullPath).toLowerCase();
-    // In compat mode, skip .ogg/.webm if converted .m4a/.mp4 exist; in native184, skip .m4a/.mp4 duplicates
+    if (ext === '.webm' && fs.existsSync(fullPath.slice(0, -5) + '.mp4')) return false;
     if (mediaArg === 'compat' && ext === '.ogg' && fs.existsSync(fullPath.slice(0, -4) + '.m4a')) return false;
-    if (mediaArg === 'compat' && ext === '.webm' && fs.existsSync(fullPath.slice(0, -5) + '.mp4')) return false;
-    if (mediaArg === 'native184' && (ext === '.m4a' || ext === '.mp4')) return false;
+    if (mediaArg === 'native184' && ext === '.m4a') return false;
     return true;
   });
 }
@@ -131,7 +138,7 @@ const headInject = [
   '<meta name="apple-mobile-web-app-capable" content="yes">',
   '<meta name="mobile-web-app-capable" content="yes">',
   '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
-  `<script>globalThis.__REZELOS_MEDIA_MODE = ${JSON.stringify(mediaArg)}; globalThis.__REZELOS_LANGS = ${JSON.stringify(LANGS)};</script>`,
+  `<script>globalThis.__REZELOS_MEDIA_MODE = ${JSON.stringify(mediaArg)}; globalThis.__REZELOS_LANGS = ${JSON.stringify(LANGS)}; globalThis.__REZELOS_VIDEO_EXT = ${JSON.stringify(VIDEO_EXT)};</script>`,
   '<script src="./ios-compat.js"></script>',
 ].join('\n  ');
 if (!html.includes('ios-compat.js')) {
@@ -148,37 +155,13 @@ if (fs.existsSync(assetsDir)) {
   for (const name of fs.readdirSync(assetsDir)) {
     if (!name.startsWith('index-') || !name.endsWith('.js')) continue;
     const p = path.join(assetsDir, name);
-    let js = fs.readFileSync(p, 'utf8');
-    // 1) Restrict language switcher to selected 2-language variant
-    js = js.replace('const Ke=["ja","en","ru"]', `const Ke=${JSON.stringify(LANGS)}`);
-    // 2) PIXI v6 touch button mapping: 1 finger = play (0), 2 fingers = hide UI (1)
-    js = js.replace(
-      'typeof a.button>"u"&&(a.button=e.touches.length?1:0)',
-      'a.button=(function(){if(e.type==="touchstart"){var tg=!globalThis.__rezelosMT&&e.touches.length>=2;if(e.touches.length>=2)globalThis.__rezelosMT=!0;return tg&&n===0?1:0}if(e.type==="touchend"||e.type==="touchcancel"){var b=globalThis.__rezelosMT?1:0;if(e.touches.length===0)globalThis.__rezelosMT=!1;return b}return 0})()'
-    );
-    // 3) Increase button tap wobble tolerance (12 stage px is only ~4 CSS px on iPhone, causing "Далее" taps to cancel)
-    js = js.replace(
-      'Math.hypot(h.data.global.x-a.x,h.data.global.y-a.y)>12&&(a=null,l())',
-      'Math.hypot(h.data.global.x-a.x,h.data.global.y-a.y)>45&&(a=null,l())'
-    );
-    // 4) Font scale & auto-shrink inside text boxes
-    js = js.replace(
-      'layout(t){const e=this.c.m_enableAutoSizing;let i=(e?this.c.m_fontSizeMax:this.c.m_fontSize)||this.c.m_fontSizeBase||36;const n=e?this.c.m_fontSizeMin:i,',
-      'layout(t){if(globalThis.__rezelosTexts)globalThis.__rezelosTexts.add(this);const e=this.c.m_enableAutoSizing,sc=globalThis.__rezelosFontScale||1;let i=((e?this.c.m_fontSizeMax:this.c.m_fontSize)||this.c.m_fontSizeBase||36)*sc;const n=Math.min(e?this.c.m_fontSizeMin*sc:i,this.h>0&&this.w>0?Math.max(14,i*0.65):i),'
-    );
-    // 5) Fix playMovie/stopMovie on iOS WebKit: render <video> directly in DOM overlay (WebGL texImage2D fails on WebM/VP9)
-    //    and ALWAYS call this.stopMovie() on error/catch so the black overlay never gets stuck over the game.
-    const oldPlayMovie = 'playMovie(t,e,i){this.stopMovie();const n=document.createElement("video");n.src=`/movie/${t}.webm`,n.playsInline=!0;const s=new jt().beginFill(0).drawRect(-180,0,1440,Ft).endFill(),a=this.clipFrame(ut.from(n),e);return this.movieSprite=a[0],this.movieLayer.addChild(s,...a),n.onended=()=>{this.stopMovie(),i==null||i()},n.play().catch(()=>i==null?void 0:i()),this.movie=n,n}';
-    const newPlayMovie = 'playMovie(t,e,i){this.stopMovie();const n=document.createElement("video"),ext=globalThis.__REZELOS_MEDIA_MODE==="compat"?".mp4":".webm";n.src=`/movie/${t}${ext}`,n.playsInline=!0,n.setAttribute("playsinline",""),n.setAttribute("webkit-playsinline",""),n.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none;z-index:5;";const wrap=document.getElementById("stage")||document.body;wrap.appendChild(n);let done=!1;const fin=()=>{if(done)return;done=!0,this.stopMovie(),i==null||i()};return n.onended=fin,n.onerror=fin,n.play().catch(fin),this.movie=n,n}';
-    js = js.replace(oldPlayMovie, newPlayMovie);
-    js = js.replace(
-      'stopMovie(){this.movie&&(Ce(this.movie),this.movie=null),this.movieLayer.removeChildren()}',
-      'stopMovie(){this.movie&&(this.movie.remove&&this.movie.remove(),Ce(this.movie),this.movie=null),this.movieLayer.removeChildren()}'
-    );
-    // 6) Compat media mode: rewrite remaining .ogg -> .m4a and .webm -> .mp4
-    if (mediaArg === 'compat') {
-      js = js.replace(/\.ogg`/g, '.m4a`').replace(/\.ogg"/g, '.m4a"').replace(/\.ogg'/g, ".m4a'");
-      js = js.replace(/\.webm`/g, '.mp4`').replace(/\.webm"/g, '.mp4"').replace(/\.webm'/g, ".mp4'");
+    const src = fs.readFileSync(p, 'utf8');
+    if (!/playMovie\(/.test(src)) continue;                 // not the main game bundle
+    const { js, results, failed } = patchBundle(src, { langs: LANGS, compatAudio: mediaArg === 'compat' });
+    console.log(`  Patched ${name}: ` + Object.entries(results).map(([k, r]) => `${k}=${r.hit ? 'OK' : 'MISS'}`).join(', '));
+    if (failed.length) {
+      console.error(`ERROR: patches did not apply to ${name}: ${failed.join(', ')}. The Add-On bundle changed; update tools/ios_patches.mjs.`);
+      process.exit(1);
     }
     fs.writeFileSync(p, js, 'utf8');
   }

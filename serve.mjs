@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { patchBundle } from './tools/ios_patches.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const LOCAL_DIR = path.resolve(ROOT, '..', '..', '..');
@@ -84,44 +85,22 @@ http.createServer((req, res) => {
       '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
       '<meta name="apple-mobile-web-app-title" content="Re:Zero LIM">',
       '<link rel="manifest" href="/manifest.json">',
-      '<script src="/ios-compat.js?v=4"></script>',
+      '<script src="/ios-compat.js?v=5"></script>',
     ].join('\n  ');
     if (!html.includes('/ios-compat.js')) {
       html = html.replace('</head>', `  ${inject}\n</head>`);
     }
     // Cache-bust main bundle so Safari loads the in-memory touch & font-scale patches immediately
-    html = html.replace(/(src="\/assets\/index-[^"]+\.js)(")/i, '$1?iospatch=4$2');
+    html = html.replace(/(src="\/assets\/index-[^"]+\.js)(")/i, '$1?iospatch=5$2');
     const buf = Buffer.from(html, 'utf8');
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': buf.length, 'Cache-Control': 'no-cache' });
     return res.end(req.method === 'HEAD' ? undefined : buf);
   }
 
-  // In-memory patches for the main bundle (keeps Add-On files on disk untouched):
-  // 1) PIXI v6 touch button mapping: 1 finger -> button 0 (play/advance), 2 fingers -> button 1 (toggle hide UI)
-  // 2) Increase button drag-cancel threshold (>12 -> >45) for reliable mobile taps
-  // 3) Dialogue font scale (__rezelosFontScale) + auto-shrink to prevent text overflowing frames
+  // Version-independent in-memory patches for the main bundle (keeps Add-On files on disk untouched)
   if (ext === '.js' && baseName.startsWith('index-')) {
-    let js = fs.readFileSync(file, 'utf8');
-    js = js.replace(
-      'typeof a.button>"u"&&(a.button=e.touches.length?1:0)',
-      'a.button=(function(){if(e.type==="touchstart"){var tg=!globalThis.__rezelosMT&&e.touches.length>=2;if(e.touches.length>=2)globalThis.__rezelosMT=!0;return tg&&n===0?1:0}if(e.type==="touchend"||e.type==="touchcancel"){var b=globalThis.__rezelosMT?1:0;if(e.touches.length===0)globalThis.__rezelosMT=!1;return b}return 0})()'
-    );
-    js = js.replace(
-      'Math.hypot(h.data.global.x-a.x,h.data.global.y-a.y)>12&&(a=null,l())',
-      'Math.hypot(h.data.global.x-a.x,h.data.global.y-a.y)>45&&(a=null,l())'
-    );
-    js = js.replace(
-      'layout(t){const e=this.c.m_enableAutoSizing;let i=(e?this.c.m_fontSizeMax:this.c.m_fontSize)||this.c.m_fontSizeBase||36;const n=e?this.c.m_fontSizeMin:i,',
-      'layout(t){if(globalThis.__rezelosTexts)globalThis.__rezelosTexts.add(this);const e=this.c.m_enableAutoSizing,sc=globalThis.__rezelosFontScale||1;let i=((e?this.c.m_fontSizeMax:this.c.m_fontSize)||this.c.m_fontSizeBase||36)*sc;const n=Math.min(e?this.c.m_fontSizeMin*sc:i,this.h>0&&this.w>0?Math.max(14,i*0.65):i),'
-    );
-    js = js.replace(
-      'playMovie(t,e,i){this.stopMovie();const n=document.createElement("video");n.src=`/movie/${t}.webm`,n.playsInline=!0;const s=new jt().beginFill(0).drawRect(-180,0,1440,Ft).endFill(),a=this.clipFrame(ut.from(n),e);return this.movieSprite=a[0],this.movieLayer.addChild(s,...a),n.onended=()=>{this.stopMovie(),i==null||i()},n.play().catch(()=>i==null?void 0:i()),this.movie=n,n}',
-      'playMovie(t,e,i){this.stopMovie();const n=document.createElement("video"),ext=globalThis.__REZELOS_MEDIA_MODE==="compat"?".mp4":".webm";n.src=`/movie/${t}${ext}`,n.playsInline=!0,n.setAttribute("playsinline",""),n.setAttribute("webkit-playsinline",""),n.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none;z-index:5;";const wrap=document.getElementById("stage")||document.body;wrap.appendChild(n);let done=!1;const fin=()=>{if(done)return;done=!0,this.stopMovie(),i==null||i()};return n.onended=fin,n.onerror=fin,n.play().catch(fin),this.movie=n,n}'
-    );
-    js = js.replace(
-      'stopMovie(){this.movie&&(Ce(this.movie),this.movie=null),this.movieLayer.removeChildren()}',
-      'stopMovie(){this.movie&&(this.movie.remove&&this.movie.remove(),Ce(this.movie),this.movie=null),this.movieLayer.removeChildren()}'
-    );
+    const src = fs.readFileSync(file, 'utf8');
+    const { js } = /playMovie\(/.test(src) ? patchBundle(src) : { js: src };
     const buf = Buffer.from(js, 'utf8');
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': buf.length, 'Cache-Control': 'no-cache' });
     return res.end(req.method === 'HEAD' ? undefined : buf);
