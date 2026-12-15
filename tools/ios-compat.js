@@ -29,33 +29,114 @@
   // Finger wobble allowed on a button press (stage px); the desktop value stays 12
   globalThis.__rzTapTol = isTouch ? 45 : 12;
 
-  // Anime clips as a DOM <video> over the stage (iOS cannot draw a <video> into a WebGL texture)
+  // Anime clips on iOS:
+  // 1) In Capacitor iOS (.ipa), use NativeMovie (native Apple AVPlayer reading file:// directly from the app bundle —
+  //    completely bypasses WKURLSchemeHandler black-screen & missing-ended bugs).
+  // 2) In Safari over Wi-Fi, use a DOM <video> overlay with a visible Skip button and stall/videoWidth watchdog.
   if (isIOS) {
     globalThis.__rzPlayMovie = (stage, name, geometry, onEnd) => {
       stage.stopMovie();
+      const nativeMovie = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeMovie;
+
+      if (nativeMovie && typeof nativeMovie.play === 'function') {
+        const v = document.createElement('video');
+        v.__nativeTime = 0;
+        try {
+          Object.defineProperty(v, 'currentTime', {
+            get: () => v.__nativeTime,
+            set: val => { v.__nativeTime = Number(val) || 0; },
+            configurable: true,
+          });
+        } catch {}
+
+        let done = false;
+        let timeListener = null;
+        const removeListener = () => {
+          const l = timeListener;
+          timeListener = null;
+          if (l && typeof l.remove === 'function') { try { l.remove(); } catch {} }
+        };
+        const finish = () => {
+          if (done) return;
+          done = true;
+          removeListener();
+          if (stage.movie === v) stage.stopMovie();
+          if (onEnd) onEnd();
+        };
+
+        v.__release = () => {
+          removeListener();
+          try { nativeMovie.stop().catch(() => {}); } catch {}
+        };
+
+        if (typeof nativeMovie.addListener === 'function') {
+          Promise.resolve(nativeMovie.addListener('time', ev => {
+            if (ev && typeof ev.currentTime === 'number') v.__nativeTime = ev.currentTime;
+          })).then(handle => {
+            if (done) { try { handle && handle.remove && handle.remove(); } catch {} }
+            else timeListener = handle;
+          }).catch(() => {});
+        }
+
+        stage.movie = v;
+        if (stage.onMovieChange) stage.onMovieChange.call(stage);
+        nativeMovie.play({
+          name: String(name || ''),
+          ext: (globalThis.__REZELOS_VIDEO_EXT || '.mp4').replace(/^\./, ''),
+        }).then(finish, finish);
+        return v;
+      }
+
+      // Fallback for Safari over Wi-Fi (non-Capacitor): DOM <video> + explicit Skip button + stall detector
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'position:absolute;inset:0;background:#000;z-index:20;display:flex;align-items:center;justify-content:center;';
       const v = document.createElement('video');
       v.src = `/movie/${name}${globalThis.__REZELOS_VIDEO_EXT || '.webm'}`;
       v.playsInline = true;
       v.setAttribute('playsinline', '');
       v.setAttribute('webkit-playsinline', '');
       v.preload = 'auto';
-      v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:5;pointer-events:none;';
-      (document.getElementById('stage') || document.body).appendChild(v);
+      v.style.cssText = 'width:100%;height:100%;object-fit:contain;pointer-events:none;';
+      const skip = document.createElement('button');
+      skip.type = 'button';
+      skip.textContent = 'Пропустить ▸▸';
+      skip.style.cssText = 'position:absolute;right:14px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:21;padding:8px 14px;border-radius:18px;border:1px solid rgba(255,255,255,0.35);background:rgba(18,14,28,0.75);color:#fff;font:600 14px/1 system-ui,-apple-system,sans-serif;touch-action:manipulation;';
+      wrap.appendChild(v);
+      wrap.appendChild(skip);
+      (document.getElementById('stage') || document.body).appendChild(wrap);
+
       let done = false;
-      let guard = 0;
+      let stallTicks = 0;
+      let lastTime = -1;
+      let startTs = performance.now();
+      let watchdog = 0;
+      const cleanupDom = () => {
+        clearInterval(watchdog);
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+      };
       const finish = () => {
         if (done) return;
         done = true;
-        clearTimeout(guard);
-        if (stage.movie === v) stage.stopMovie(); else v.remove();
+        cleanupDom();
+        if (stage.movie === v) stage.stopMovie();
         if (onEnd) onEnd();
       };
+      v.__release = cleanupDom;
+      skip.addEventListener('click', e => { e.stopPropagation(); finish(); });
       v.onended = finish;
       v.onerror = finish;
-      // nothing decoded in 8 s (missing file, unsupported codec): give the story back instead of a black screen
-      guard = setTimeout(() => {
-        if (!done && stage.movie === v && v.isConnected && v.currentTime < 0.05) finish();
-      }, 8000);
+      watchdog = setInterval(() => {
+        if (done || stage.movie !== v || !wrap.isConnected) { clearInterval(watchdog); return; }
+        const elapsed = performance.now() - startTs;
+        if (elapsed > 4000 && v.videoWidth === 0 && v.currentTime < 0.05) { finish(); return; }
+        if (Math.abs(v.currentTime - lastTime) < 0.01) {
+          stallTicks++;
+          if (stallTicks >= 4) finish();
+        } else {
+          stallTicks = 0;
+          lastTime = v.currentTime;
+        }
+      }, 1000);
       v.play().catch(() => {
         if (done || stage.movie !== v) return;
         v.muted = true;

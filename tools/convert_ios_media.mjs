@@ -52,7 +52,7 @@ async function convertFile(src) {
       const tmp = dst + '.tmp.mp4';
       await runFfmpeg([
         '-i', src,
-        '-c:v', 'libx264', '-profile:v', 'main', '-level', '3.1', '-pix_fmt', 'yuv420p', '-crf', '22',
+        '-c:v', 'libx264', '-profile:v', 'main', '-level', '4.0', '-pix_fmt', 'yuv420p', '-crf', '22',
         '-c:a', 'aac', '-b:a', '128k',
         '-movflags', '+faststart',
         tmp,
